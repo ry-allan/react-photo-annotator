@@ -236,7 +236,9 @@ Place `MarkupOverlay` over an image using its original dimensions, then compose 
 
 Set `fit` to match the image's `contain` or `cover` layout. Use DOM SVG nodes on web and `react-native-svg` nodes on native. `useMarkupOverlay()` provides image dimensions and computed stroke width. On native, `<Marks markup={saved} />` renders a complete saved drawing.
 
-## Saved annotation format
+## Save and reopen a drawing
+
+Save the value from `onSave` alongside the original image or its ID. The value is editable annotation data, and `null` means the drawing is empty. To reopen it, pass the original image as `source` and the saved data as `initialMarkup`. Use the original image dimensions for `canvas` on both platforms. If the drawing uses custom shapes, register the same shape definitions when reopening it.
 
 ```json
 {
