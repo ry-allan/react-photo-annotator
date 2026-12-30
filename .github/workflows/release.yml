@@ -10,7 +10,7 @@ permissions: {}
 
 concurrency:
     group: npm-release
-    cancel-in-progress: false
+    queue: max
 
 jobs:
     version:
@@ -85,6 +85,8 @@ jobs:
     publish:
         name: Publish tested package to npm
         needs: [version, package]
+        outputs:
+            source_commit: ${{ steps.publish.outputs.source_commit }}
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
@@ -102,6 +104,7 @@ jobs:
                   name: npm-tarball
                   path: package-output
             - name: Publish the tested tarball with OIDC
+              id: publish
               run: |
                   set -eu
                   set -- package-output/*.tgz
@@ -118,7 +121,22 @@ jobs:
                   for attempt in $(seq 1 18); do
                       if metadata=$(curl -fsS --max-time 10 "$metadata_url?verify=$attempt" 2>/dev/null); then
                           test "$(printf '%s' "$metadata" | jq -er .dist.integrity)" = "$integrity"
-                          exit 0
+                          digest=$(openssl dgst -sha512 -r "$1" | cut -d ' ' -f 1)
+                          if attestations=$(curl -fsS --max-time 10 "https://registry.npmjs.org/-/npm/v1/attestations/react-photo-annotator@$VERSION?verify=$attempt" 2>/dev/null); then
+                              source_commit=$(printf '%s' "$attestations" | jq -er --arg repo "https://github.com/$GITHUB_REPOSITORY" --arg version "$VERSION" --arg digest "$digest" '
+                                  .attestations[]
+                                  | select(.predicateType == "https://slsa.dev/provenance/v1")
+                                  | .bundle.dsseEnvelope.payload | @base64d | fromjson
+                                  | select(any(.subject[]; .name == ("pkg:npm/react-photo-annotator@" + $version) and .digest.sha512 == $digest))
+                                  | .predicate.buildDefinition
+                                  | select(.externalParameters.workflow == {repository: $repo, ref: "refs/heads/main", path: ".github/workflows/release.yml"})
+                                  | .resolvedDependencies[]
+                                  | select(.uri == ("git+" + $repo + "@refs/heads/main"))
+                                  | .digest.gitCommit | select(test("^[0-9a-f]{40}$"))
+                              ')
+                              echo "source_commit=$source_commit" >> "$GITHUB_OUTPUT"
+                              exit 0
+                          fi
                       fi
                       sleep 5
                   done
@@ -137,14 +155,15 @@ jobs:
         steps:
             - name: Create the release for the published package
               env:
+                  SOURCE_COMMIT: ${{ needs.publish.outputs.source_commit }}
                   GH_TOKEN: ${{ github.token }}
                   VERSION: ${{ needs.version.outputs.version }}
               run: |
                   set -eu
                   tag="v$VERSION"
                   if existing=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null); then
-                      test "$existing" = "$GITHUB_SHA"
+                      test "$existing" = "$SOURCE_COMMIT"
                   fi
                   if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-                      gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --generate-notes
+                      gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --title "$tag" --generate-notes
                   fi
