@@ -3,7 +3,6 @@ name: Release package
 on:
     push:
         branches: [main]
-        paths: [package.json]
     workflow_dispatch:
 
 permissions: {}
@@ -13,43 +12,11 @@ concurrency:
     queue: max
 
 jobs:
-    version:
-        name: Check package version
+    verify:
+        name: Build and test release files
         if: github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
-        timeout-minutes: 5
-        permissions:
-            contents: read
-        outputs:
-            release: ${{ steps.version.outputs.release }}
-            version: ${{ steps.version.outputs.version }}
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-                  fetch-depth: 0
-            - name: Detect version bump
-              id: version
-              env:
-                  BEFORE: ${{ github.event.before }}
-              run: |
-                  set -eu
-                  version=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' package.json)
-                  previous=
-                  if [ "$GITHUB_EVENT_NAME" = push ]; then
-                      previous=$(git show "$BEFORE:package.json" | jq -er .version)
-                  fi
-                  echo "version=$version" >> "$GITHUB_OUTPUT"
-                  if [ "$version" != "$previous" ]; then
-                      echo "release=true" >> "$GITHUB_OUTPUT"
-                  fi
-
-    package:
-        needs: version
-        name: Build and test release tarball
-        if: needs.version.outputs.release == 'true'
-        runs-on: ubuntu-latest
-        timeout-minutes: 15
+        timeout-minutes: 20
         permissions:
             contents: read
         steps:
@@ -74,96 +41,42 @@ jobs:
             - run: pnpm check:package
             - run: pnpm exec playwright install --with-deps chromium
             - run: pnpm test:web
-            - run: pnpm pack --pack-destination package-output
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: npm-tarball
-                  path: package-output/*.tgz
+                  name: tested-dist
+                  path: dist/
                   if-no-files-found: error
-                  retention-days: 1
+                  retention-days: 7
 
-    publish:
-        name: Publish tested package to npm
-        needs: [version, package]
-        outputs:
-            source_commit: ${{ steps.publish.outputs.source_commit }}
+    release:
+        name: Publish with semantic-release
+        needs: verify
         runs-on: ubuntu-latest
-        timeout-minutes: 5
+        timeout-minutes: 10
         permissions:
-            id-token: write # Exchange the GitHub identity for a short-lived npm credential.
+            contents: write # Push version tags and create GitHub Releases.
+            id-token: write # Exchange the GitHub identity for an npm publishing credential.
         steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+                  fetch-depth: 0
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 24
                   package-manager-cache: false
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-              with:
-                  version: 12.31.0
+            - name: Install Aikido Safe Chain
+              run: sh scripts/setup-safe-chain.sh
+            - name: Verify Safe Chain and install locked dependencies
+              run: |
+                  pnpm safe-chain-verify
+                  pnpm install --frozen-lockfile --ignore-scripts
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
-                  name: npm-tarball
-                  path: package-output
-            - name: Publish the tested tarball with OIDC
-              id: publish
-              run: |
-                  set -eu
-                  set -- package-output/*.tgz
-                  test "$#" -eq 1
-                  test -f "$1"
-                  metadata_url="https://registry.npmjs.org/react-photo-annotator/$VERSION"
-                  integrity="sha512-$(openssl dgst -sha512 -binary "$1" | openssl base64 -A)"
-                  status=$(curl -sS --max-time 10 -o npm-version.json -w '%{http_code}' "$metadata_url")
-                  case "$status" in
-                      200) test "$(jq -er .dist.integrity npm-version.json)" = "$integrity" ;;
-                      404) pnpm publish "$1" --access public --ignore-scripts --no-git-checks ;;
-                      *) echo "npm registry lookup returned HTTP $status" >&2; exit 1 ;;
-                  esac
-                  for attempt in $(seq 1 18); do
-                      if metadata=$(curl -fsS --max-time 10 "$metadata_url?verify=$attempt" 2>/dev/null); then
-                          test "$(printf '%s' "$metadata" | jq -er .dist.integrity)" = "$integrity"
-                          digest=$(openssl dgst -sha512 -r "$1" | cut -d ' ' -f 1)
-                          if attestations=$(curl -fsS --max-time 10 "https://registry.npmjs.org/-/npm/v1/attestations/react-photo-annotator@$VERSION?verify=$attempt" 2>/dev/null); then
-                              source_commit=$(printf '%s' "$attestations" | jq -er --arg repo "https://github.com/$GITHUB_REPOSITORY" --arg version "$VERSION" --arg digest "$digest" '
-                                  .attestations[]
-                                  | select(.predicateType == "https://slsa.dev/provenance/v1")
-                                  | .bundle.dsseEnvelope.payload | @base64d | fromjson
-                                  | select(any(.subject[]; .name == ("pkg:npm/react-photo-annotator@" + $version) and .digest.sha512 == $digest))
-                                  | .predicate.buildDefinition
-                                  | select(.externalParameters.workflow == {repository: $repo, ref: "refs/heads/main", path: ".github/workflows/release.yml"})
-                                  | .resolvedDependencies[]
-                                  | select(.uri == ("git+" + $repo + "@refs/heads/main"))
-                                  | .digest.gitCommit | select(test("^[0-9a-f]{40}$"))
-                              ')
-                              echo "source_commit=$source_commit" >> "$GITHUB_OUTPUT"
-                              exit 0
-                          fi
-                      fi
-                      sleep 5
-                  done
-                  echo "The published version is not yet visible in the npm registry" >&2
-                  exit 1
+                  name: tested-dist
+                  path: dist
+            - name: Publish with semantic-release
               env:
-                  VERSION: ${{ needs.version.outputs.version }}
-
-    github-release:
-        name: Create GitHub Release
-        needs: [version, publish]
-        runs-on: ubuntu-latest
-        timeout-minutes: 5
-        permissions:
-            contents: write # Create the version tag and GitHub Release.
-        steps:
-            - name: Create the release for the published package
-              env:
-                  SOURCE_COMMIT: ${{ needs.publish.outputs.source_commit }}
-                  GH_TOKEN: ${{ github.token }}
-                  VERSION: ${{ needs.version.outputs.version }}
-              run: |
-                  set -eu
-                  tag="v$VERSION"
-                  if existing=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null); then
-                      test "$existing" = "$SOURCE_COMMIT"
-                  fi
-                  if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-                      gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --title "$tag" --generate-notes
-                  fi
+                  GITHUB_TOKEN: ${{ github.token }}
+              run: pnpm exec semantic-release
