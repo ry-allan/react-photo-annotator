@@ -1,0 +1,32 @@
+version: 2
+updates:
+    - package-ecosystem: npm
+      directory: /
+      schedule:
+          interval: weekly
+      cooldown:
+          default-days: 7
+      groups:
+          react:
+              patterns:
+                  - react
+                  - react-dom
+                  - '@types/react*'
+          development:
+              dependency-type: development
+              update-types:
+                  - minor
+                  - patch
+              exclude-patterns:
+                  - react*
+                  - '@types/react*'
+    - package-ecosystem: github-actions
+      directory: /
+      schedule:
+          interval: weekly
+      cooldown:
+          default-days: 7
+      groups:
+          actions:
+              patterns:
+                  - '*'

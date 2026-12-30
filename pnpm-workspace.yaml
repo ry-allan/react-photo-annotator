@@ -1,0 +1,12 @@
+packages:
+    - '.'
+minimumReleaseAge: 2880
+trustPolicy: no-downgrade
+
+overrides:
+    # React Native SVG still requests css-select 5, which pulls in affected CSS parsers.
+    'react-native-svg>css-select': 7.0.0
+    'glob@>=13.0.5 <=14.0.5': 14.0.6
+    'minimatch@>=7.4.0 <11.0.25': 11.0.28
+allowBuilds:
+    '@parcel/watcher': true

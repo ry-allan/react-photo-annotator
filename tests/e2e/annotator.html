@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <title>Photo Annotator test</title>
+        <style>
+            body:has(.photo-annotator-example) {
+                margin: 0;
+                padding: 0;
+                background: #ffffff;
+                font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+            }
+            .photo-annotator-example {
+                overflow: hidden;
+                border: 1px solid #d9e0e8;
+                border-radius: 16px;
+                background: white;
+                box-shadow: 0 4px 12px rgb(15 23 42 / 6%);
+            }
+            .photo-annotator-example > div {
+                gap: 10px;
+                padding: 16px;
+            }
+            .photo-annotator-example button {
+                min-height: 34px;
+                padding: 6px 12px;
+                border: 1px solid #cbd5e1;
+                border-radius: 8px;
+                background: #f8fafc;
+                color: #1e293b;
+                font: inherit;
+                font-size: 14px;
+                cursor: pointer;
+            }
+            .photo-annotator-example button[aria-pressed='true'] {
+                border-color: #1f7ae0;
+                background: #e3f0ff;
+                color: #075aa8;
+            }
+            .photo-annotator-example button:disabled {
+                opacity: 0.45;
+                cursor: default;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="root"></div>
+        <script type="module" src="./annotator.tsx"></script>
+    </body>
+</html>
