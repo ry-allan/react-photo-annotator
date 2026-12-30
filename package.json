@@ -1,6 +1,6 @@
 {
     "name": "react-photo-annotator",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "description": "Editable photo annotations for React web and React Native",
     "keywords": [
         "annotation",
